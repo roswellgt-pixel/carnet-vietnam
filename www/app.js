@@ -2819,6 +2819,11 @@ function openSettings() {
     <div class="btns"><button class="btn ghost" id="cover">Choisir une photo</button><button class="btn ghost" id="uncover">Illustration</button></div>
     <input type="file" id="coverFile" accept="image/*" class="hidden">
 
+    <h3 class="sec">${ic('share-2')} Synchroniser avec l’autre téléphone</h3>
+    <p class="small muted">iPhone ↔ Android : envoyez le voyage à l’autre téléphone (WhatsApp, e-mail…), il l’ajoute au sien sans rien effacer. Faites-le dans les deux sens, par exemple chaque soir. Contient les billets et passeports : à n’envoyer qu’à votre famille. Les photos et vidéos ne sont pas envoyées, les clés non plus.${S.lastSync ? ` Dernière synchro reçue : ${esc(fmtDate(S.lastSync))}.` : ''}</p>
+    <div class="btns"><button class="btn" id="syncOut">${ic('share-2')} Envoyer</button><button class="btn soft" id="syncIn">${ic('download')} Recevoir</button></div>
+    <input type="file" id="syncFile" accept=".json,application/json,text/plain,*/*" class="hidden">
+
     <h3 class="sec">${ic('save')} Sauvegarde & partage</h3>
     <p class="small muted">Tout est enregistré sur ce téléphone. Exportez régulièrement et envoyez le fichier à l’autre téléphone pour avoir le même voyage (les clés IA ne sont pas exportées).${!FS() ? `<br><b>iPhone :</b> Exporter → « Enregistrer dans Fichiers » → iCloud Drive. Pour tout récupérer : Importer ce fichier. Ne supprimez jamais l’icône de l’appli : cela efface ses données.${S.lastExport ? ` Dernière sauvegarde : ${esc(fmtDate(S.lastExport))}.` : ''}` : ''}</p>
     <div class="btns"><button class="btn ghost" id="exp">${ic('upload')} Exporter</button><button class="btn ghost" id="imp">${ic('download')} Importer</button></div>
@@ -2936,6 +2941,9 @@ function openSettings() {
     $('#coverFile', el).onchange = async e => { const f = e.target.files[0]; if (!f) return; if (S.coverId) await db.del(S.coverId); S.coverId = (await storeFile(f, { type: 'cover', title: 'Affiche' })).id; save(); toast('Affiche mise à jour'); render(); };
     $('#uncover', el).onclick = async () => { if (S.coverId) await db.del(S.coverId); S.coverId = ''; save(); toast('Illustration remise'); render(); };
     $('#exp', el).onclick = () => exportData($('#withFiles', el).checked);
+    $('#syncOut', el).onclick = () => exportData('papers');
+    $('#syncIn', el).onclick = () => $('#syncFile', el).click();
+    $('#syncFile', el).onchange = e => e.target.files[0] && importData(e.target.files[0], 'merge');
     $('#imp', el).onclick = () => $('#impFile', el).click();
     $('#impFile', el).onchange = e => e.target.files[0] && importData(e.target.files[0]);
     $('#places', el).onclick = () => { closeSheet(); openSub('explore', null); };
@@ -2947,28 +2955,35 @@ const blobToDataURL = b => new Promise(r => { const fr = new FileReader(); fr.on
 async function exportData(withFiles) {
   toast('Préparation…');
   const data = { app: 'vntrip', exported: new Date().toISOString(), state: { ...S, settings: { model: S.settings.model, geminiModel: S.settings.geminiModel, provider: S.settings.provider }, chat: [] }, docs: [] };
-  if (withFiles) for (const d of await db.all()) data.docs.push({ ...d, blob: d.blob ? await blobToDataURL(d.blob) : null, thumb: d.thumb ? await blobToDataURL(d.thumb) : null });
-  const ok = await shareFile(new Blob([JSON.stringify(data)], { type: 'application/json' }), `voyage-vietnam-${today()}.json`, 'Voyage Vietnam').then(r => r !== false, () => { toast('Export impossible'); return false; });
+  const sync = withFiles === 'papers'; if (sync) data.sync = true;
+  if (withFiles) for (const d of await db.all()) { if (sync && (d.type === 'photo' || d.type === 'cover')) continue; data.docs.push({ ...d, blob: d.blob ? await blobToDataURL(d.blob) : null, thumb: d.thumb ? await blobToDataURL(d.thumb) : null }); }
+  const hm = new Date().toTimeString().slice(0, 5).replace(':', 'h');
+  const ok = await shareFile(new Blob([JSON.stringify(data)], { type: 'application/json' }), sync ? `synchro-vietnam-${today()}-${hm}.json` : `voyage-vietnam-${today()}.json`, sync ? 'Voyage Vietnam – synchro' : 'Voyage Vietnam').then(r => r !== false, () => { toast('Export impossible'); return false; });
   if (ok) { S.lastExport = today(); save(); if (UI.tab === 'home') render(); }
 }
-async function importData(file) {
+async function importData(file, mode) {
   try {
     const data = JSON.parse(await file.text()); if (data.app !== 'vntrip') throw new Error();
-    const replace = confirm('OK = remplacer le voyage de ce téléphone par celui du fichier.\nAnnuler = fusionner (ajouter ce qui manque).');
+    const replace = mode === 'merge' || data.sync ? false : confirm('OK = remplacer le voyage de ce téléphone par celui du fichier.\nAnnuler = fusionner (ajouter ce qui manque).');
     const st = data.state;
     if (replace) { const keep = S.settings; S = { ...defaultState(), ...st, settings: { ...keep, model: st.settings?.model || keep.model } }; }
     else {
       for (const c of st.cities) { const o = city(c.id); if (!o) S.cities.push(c); else if (!o.start && c.start) Object.assign(o, { start: c.start, end: c.end }); }
-      for (const p of st.places) { const o = place(p.id); if (!o) S.places.push(p); else { o.selected ||= p.selected; o.done ||= p.done; o.day ||= p.day; if (p.notes && !o.notes.includes(p.notes)) o.notes = (o.notes ? o.notes + '\n' : '') + p.notes; } }
+      for (const p of st.places) { const o = place(p.id); if (!o) S.places.push(p); else { o.selected ||= p.selected; o.done ||= p.done; o.day ||= p.day; o.time ||= p.time; if (!o.verified && p.verified) Object.assign(o, { lat: p.lat, lng: p.lng, verified: true }); if (p.notes && !o.notes.includes(p.notes)) o.notes = (o.notes ? o.notes + '\n' : '') + p.notes; } }
       for (const f of st.flights) if (!S.flights.some(x => x.id === f.id)) S.flights.push(f);
       for (const j of st.journal || []) if (!S.journal.some(x => x.id === j.id)) S.journal.push(j);
       if (st.tripStart) extendTrip(st.tripStart, st.tripEnd);
       for (const [d, c] of Object.entries(st.dayCity || {})) S.dayCity[d] ||= c;
-      for (const [d, x] of Object.entries(st.dayInfo || {})) { const o = S.dayInfo[d] ||= {}; o.summary ||= x.summary; if (x.note && !(o.note || '').includes(x.note)) o.note = (o.note ? o.note + '\n' : '') + x.note; }
+      for (const [d, x] of Object.entries(st.dayInfo || {})) { const o = S.dayInfo[d] ||= {}; o.summary ||= x.summary; o.validated ||= x.validated; if (x.note && !(o.note || '').includes(x.note)) o.note = (o.note ? o.note + '\n' : '') + x.note; }
+      if (st.people?.length) { S.people ||= []; st.people.forEach((n, i) => { if (n && !S.people[i]) S.people[i] = n; }); }
+      if (st.trHist?.length) { S.trHist ||= []; for (const h of st.trHist) if (!S.trHist.some(x => x.vi === h.vi)) S.trHist.push(h); S.trHist = S.trHist.slice(-60); }
+      S.tripTitle ||= st.tripTitle || '';
+      if (st.tripStart && !S.tripStart) { S.tripStart = st.tripStart; S.tripEnd = st.tripEnd; }
     }
     const toBlob = async u => u ? (await fetch(u)).blob() : null;
     for (const d of data.docs || []) { if (!d.blob && (d.type === 'photo' || await db.get(d.id))) continue; await db.put({ ...d, blob: await toBlob(d.blob), thumb: await toBlob(d.thumb) }); }
-    save(); closeSheet(); render(); toast('Import réussi ');
+    if (!replace) S.lastSync = today();
+    save(); closeSheet(); render(); toast(replace ? 'Import réussi ' : `Voyage de l’autre téléphone ajouté ✓ (${(data.docs || []).filter(d => d.blob).length} papiers)`, 4000);
   } catch { toast('Fichier invalide'); }
 }
 
