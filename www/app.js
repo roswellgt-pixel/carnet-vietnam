@@ -1359,7 +1359,9 @@ function importProgramDialog() {
         const prog = await ai({ system: 'Tu es un assistant de voyage précis. Tu extrais fidèlement un programme de voyage, sans rien ajouter.', messages: [{ role: 'user', content }], schema: PROGRAM_SCHEMA, maxTokens: 32000, effort: 'medium', timeout: 300000 }).finally(() => clearInterval(tick));
         if (!prog.days?.length) throw new Error('Aucune journée trouvée dans ce document');
         let pdfId = '';
-        if (file && $('#keep', el).checked) pdfId = (await storeFile(file, { type: 'doc', kind: 'doc', title: prog.title || 'Programme du séjour', day: '' })).id;
+        const twin = file && (await db.all()).find(d => d.kind === 'doc' && d.blob?.size === file.size);
+        if (twin) pdfId = twin.id;
+        else if (file && $('#keep', el).checked) pdfId = (await storeFile(file, { type: 'doc', kind: 'doc', title: prog.title || 'Programme du séjour', day: '' })).id;
         reviewProgram(prog, pdfId);
       } catch (e) { clearInterval(tick); btn.disabled = false; btn.textContent = `Analyser avec ${aiName()}`; $('#st', el).textContent = aiErr(e); }
     };
@@ -1427,6 +1429,7 @@ async function findOrCreateCity(name) {
 async function applyProgram(chosen, keepItem, prog, pdfId, progress) {
   if (prog.title) S.tripTitle ||= prog.title.length < 40 ? prog.title : '';
   const KIND = { transport: 'transport', flight: 'flight', hotel: 'hotel', circuit: 'circuit', food: 'food', other: 'ticket' };
+  const have = new Set((await db.all()).map(d => `${d.date}|${slug(d.title || '')}`));
   for (const [n, { x, j, date }] of chosen.entries()) {
     progress(`Jour ${n + 1}/${chosen.length} : ${x.city}…`);
     extendTrip(date, date);
@@ -1449,6 +1452,7 @@ async function applyProgram(chosen, keepItem, prog, pdfId, progress) {
         p.selected = true; p.day = date; if (it.imageQuery && !p.imageQuery) p.imageQuery = it.imageQuery;
         if (it.time) { p.time = it.time; p.notes = p.notes || `Prévu à ${it.time}`; }
       } else {
+        const key = `${date}|${slug(it.name)}`; if (have.has(key)) continue; have.add(key);
         const meta = { id: uid(), created: Date.now(), type: 'ticket', kind: KIND[it.type] || 'ticket', title: it.name, time: it.time, note: it.note, day: date, date, mime: '', blob: null, thumb: null };
         if (it.type === 'hotel') { meta.addr = it.addr || ''; if (navigator.onLine) await geocodeHotel(meta); }
         await db.put(meta);
