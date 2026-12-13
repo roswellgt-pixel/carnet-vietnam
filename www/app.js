@@ -1160,7 +1160,7 @@ async function daySheet(d, pane) {
       <button class="btn ghost block" id="addDocD" style="margin-top:8px">${ic('paperclip')} Ajouter un document, un billet, un reçu…</button>
       ${parts.photos.length ? `<h3 class="sec">Nos photos et vidéos</h3><div class="souvs">${parts.photos.slice(0, 12).map((id, k) => `<button data-thumb="${id}" data-ph="${k}"></button>`).join('')}</div>` : ''}
       <h3 class="sec">Notre carnet</h3>
-      <div class="lived" id="lived">${parts.entries.map(e => `<div class="lentry tap" data-entry="${e.id}"><div class="ltxt">${e.mood ? `<span class="mood">${e.mood}</span>` : ''}<b>${esc(place(e.placeId)?.name || 'Souvenir')}</b>${e.time ? ` <span class="muted small">${esc(e.time)}</span>` : ''}${e.photoIds?.length ? ` <span class="muted small">· ${e.photoIds.length} ${ic('camera')}</span>` : ''}${e.text ? `<div>${esc(e.text)}</div>` : ''}</div></div>`).join('')}
+      <div class="lived" id="lived">${parts.entries.map(e => `<div class="lentry tap" data-entry="${e.id}"><div class="ltxt">${e.mood ? `<span class="mood">${e.mood}</span>` : ''}<b>${esc(place(e.placeId)?.name || 'Souvenir')}</b>${e.time ? ` <span class="muted small">${esc(e.time)}</span>` : ''}${e.photoIds?.length ? ` <span class="muted small">· ${e.photoIds.length} ${ic('camera')}${e.photosElsewhere ? ' sur l’autre téléphone' : ''}</span>` : ''}${e.text ? `<div>${esc(e.text)}</div>` : ''}</div></div>`).join('')}
         ${parts.seen.filter(p => !parts.entries.some(e => e.placeId === p.id)).map(p => `<div class="seen tap" data-open="${p.id}">${ic('check')} ${esc(p.name)}</div>`).join('')}
         ${!parts.entries.length && !parts.seen.length ? '<div class="empty small">Les photos, vidéos et mots de cette journée apparaîtront ici.</div>' : ''}</div>
       ${docsDay.length ? `<h3 class="sec">Documents du jour</h3><div class="grid3">${docsDay.map(tileHTML).join('')}</div>` : ''}
@@ -1815,7 +1815,12 @@ async function ai({ system = '', messages, maxTokens = 8000, effort = 'low', sch
   const prov = aiProvider();
   if (!prov) throw Object.assign(new Error('nokey'), { nokey: true });
   if (!navigator.onLine) throw new Error('offline');
-  return prov === 'gemini' ? gemini({ system, messages, maxTokens, effort, schema, onText, timeout, model, mode }) : claude({ system, messages, maxTokens, effort, schema, onText, timeout });
+  if (prov === 'gemini') {
+    try { return await gemini({ system, messages, maxTokens, effort, schema, onText, timeout, model, mode }); }
+    catch (e) { if (isQuota(e) && S.settings.apiKey) { toast('Gemini épuisé pour aujourd’hui : Claude prend le relais', 3000); return claude({ system, messages, maxTokens, effort, schema, onText, timeout }); } throw e; }
+  }
+  try { return await claude({ system, messages, maxTokens, effort, schema, onText, timeout }); }
+  catch (e) { if ((e?.status === 429 || e?.status === 529) && S.settings.geminiKey) { toast('Claude saturé : Gemini prend le relais', 3000); return gemini({ system, messages, maxTokens, effort, schema, onText, timeout, mode }); } throw e; }
 }
 let Anthropic = null;
 async function claude({ system, messages, maxTokens, effort, schema, onText, timeout }) {
@@ -1884,10 +1889,18 @@ function bestGemini(list, kind = 'flash') {
     .sort((a, b) => (/preview/.test(a.id) - /preview/.test(b.id)) || ver(b.id) - ver(a.id) || a.id.length - b.id.length);
   return c[0]?.id || list[0]?.id || '';
 }
+const isQuota = e => e?.status === 429 || /RESOURCE_EXHAUSTED|quota/i.test((e?.reason || '') + ' ' + (e?.message || ''));
 async function gemini(opts) {
   const model = (opts.model || S.settings.geminiModel || 'gemini-flash-latest').trim();
   try { return await geminiCall({ ...opts, model }); }
   catch (e) {
+    // quota de ce modèle épuisé : chaque modèle a son propre quota gratuit, on essaie les autres modèles rapides
+    if (isQuota(e) && !opts.noSpare) {
+      for (const m of ['gemini-flash-lite-latest', 'gemini-flash-latest', S.settings.geminiOk].filter((m, i, a) => m && m !== model && a.indexOf(m) === i)) {
+        try { const r = await geminiCall({ ...opts, model: m }); toast('Quota Gemini atteint : modèle de secours utilisé', 2500); return r; }
+        catch (e2) { if (!isQuota(e2) && ![400, 404].includes(e2?.status)) throw e2; }
+      }
+    }
     const ok = S.settings.geminiOk;
     if (!opts.model && ok && ok !== model && (e.timeout || (e.gemini && [400, 404].includes(e.status) && !/API_KEY/i.test(e.reason + e.message)))) {
       return geminiCall({ ...opts, model: ok });
@@ -1930,7 +1943,7 @@ function aiErr(e) {
     if (/API_KEY_INVALID|API key not valid/i.test(e.reason + e.message)) return 'Clé Gemini invalide (vérifiez dans Réglages).';
     if (e.status === 404) return `Modèle refusé par Google (404). [${(e.message || '').slice(0, 160)}]`;
     if (e.status === 403) return 'Clé Gemini refusée : vérifiez qu’elle est active sur aistudio.google.com.';
-    if (e.status === 429) return `Quota Gemini atteint pour ce modèle. [${(e.message || '').slice(0, 120)}]`;
+    if (e.status === 429) return `Quota gratuit Gemini épuisé pour aujourd’hui (il revient demain). Pour continuer : ajoutez une clé Claude en secours, ou activez la facturation sur aistudio.google.com (quelques centimes). [${(e.message || '').slice(0, 100)}]`;
     if (e.status >= 500) return 'Gemini momentanément indisponible, réessayez.';
     return `Erreur Gemini ${e.status || ''} : ${(e.message || '').slice(0, 200)}`;
   }
@@ -2820,7 +2833,7 @@ function openSettings() {
     <input type="file" id="coverFile" accept="image/*" class="hidden">
 
     <h3 class="sec">${ic('share-2')} Synchroniser avec l’autre téléphone</h3>
-    <p class="small muted">iPhone ↔ Android : envoyez le voyage à l’autre téléphone (WhatsApp, e-mail…), il l’ajoute au sien sans rien effacer. Faites-le dans les deux sens, par exemple chaque soir. Contient les billets et passeports : à n’envoyer qu’à votre famille. Les photos et vidéos ne sont pas envoyées, les clés non plus.${S.lastSync ? ` Dernière synchro reçue : ${esc(fmtDate(S.lastSync))}.` : ''}</p>
+    <p class="small muted">iPhone ↔ Android : envoyez le voyage à l’autre téléphone (WhatsApp, e-mail…), il l’ajoute au sien sans rien effacer. Faites-le dans les deux sens, par exemple chaque soir. Contient les billets et passeports : à n’envoyer qu’à votre famille. <b>Les photos et vidéos restent sur le téléphone qui les a prises</b> (l’autre voit « 📷 sur l’autre téléphone ») ; les clés ne sont jamais envoyées.${S.lastSync ? ` Dernière synchro reçue : ${esc(fmtDate(S.lastSync))}.` : ''}</p>
     <div class="btns"><button class="btn" id="syncOut">${ic('share-2')} Envoyer</button><button class="btn soft" id="syncIn">${ic('download')} Recevoir</button></div>
     <input type="file" id="syncFile" accept=".json,application/json,text/plain,*/*" class="hidden">
 
@@ -2971,7 +2984,7 @@ async function importData(file, mode) {
       for (const c of st.cities) { const o = city(c.id); if (!o) S.cities.push(c); else if (!o.start && c.start) Object.assign(o, { start: c.start, end: c.end }); }
       for (const p of st.places) { const o = place(p.id); if (!o) S.places.push(p); else { o.selected ||= p.selected; o.done ||= p.done; o.day ||= p.day; o.time ||= p.time; if (!o.verified && p.verified) Object.assign(o, { lat: p.lat, lng: p.lng, verified: true }); if (p.notes && !o.notes.includes(p.notes)) o.notes = (o.notes ? o.notes + '\n' : '') + p.notes; } }
       for (const f of st.flights) if (!S.flights.some(x => x.id === f.id)) S.flights.push(f);
-      for (const j of st.journal || []) if (!S.journal.some(x => x.id === j.id)) S.journal.push(j);
+      for (const j of st.journal || []) if (!S.journal.some(x => x.id === j.id)) S.journal.push(j.photoIds?.length && data.sync ? { ...j, photosElsewhere: true } : j);
       if (st.tripStart) extendTrip(st.tripStart, st.tripEnd);
       for (const [d, c] of Object.entries(st.dayCity || {})) S.dayCity[d] ||= c;
       for (const [d, x] of Object.entries(st.dayInfo || {})) { const o = S.dayInfo[d] ||= {}; o.summary ||= x.summary; o.validated ||= x.validated; if (x.note && !(o.note || '').includes(x.note)) o.note = (o.note ? o.note + '\n' : '') + x.note; }
