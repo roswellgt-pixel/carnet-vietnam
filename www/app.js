@@ -1315,7 +1315,7 @@ function bindShowBlock(v, docs) {
    Import du programme (PDF) par l'IA, validé jour par jour
    ========================================================= */
 const FLIGHT_FIELDS = ['from', 'to', 'date', 'time', 'number', 'airline', 'pnr', 'seat', 'passenger'];
-const FLIGHTS_PROP = { type: 'array', description: 'TOUS les vols : chaque tronçon séparément (escales comprises), aller, vols intérieurs et retour, et une ligne par passager si plusieurs passagers sont nommés', items: { type: 'object', additionalProperties: false, required: FLIGHT_FIELDS, properties: Object.fromEntries(FLIGHT_FIELDS.map(k => [k, { type: 'string', description: { from: 'code IATA 3 lettres du départ', to: 'code IATA 3 lettres de l’arrivée', date: 'AAAA-MM-JJ du départ', time: 'HH:MM locale du départ', passenger: 'nom du passager tel qu’écrit, sinon vide' }[k] || 'sinon vide' }])) } };
+const FLIGHTS_PROP = { type: 'array', description: 'TOUS les vols : chaque tronçon séparément (escales comprises), aller, vols intérieurs et retour, et une ligne par passager si plusieurs passagers sont nommés. Chaque tronçon une seule fois : pas de ligne récapitulative pour le trajet complet, pas de répétition si le vol apparaît sur plusieurs pages', items: { type: 'object', additionalProperties: false, required: FLIGHT_FIELDS, properties: Object.fromEntries(FLIGHT_FIELDS.map(k => [k, { type: 'string', description: { from: 'code IATA 3 lettres du départ', to: 'code IATA 3 lettres de l’arrivée', date: 'AAAA-MM-JJ du départ', time: 'HH:MM locale du départ', passenger: 'nom du passager tel qu’écrit, sinon vide' }[k] || 'sinon vide' }])) } };
 const PROGRAM_SCHEMA = { type: 'object', additionalProperties: false, required: ['title', 'start', 'days', 'flights'], properties: {
   flights: FLIGHTS_PROP,
   title: { type: 'string', description: 'titre court du séjour' },
@@ -1358,7 +1358,7 @@ function importProgramDialog() {
       try {
         const content = [];
         if (file) content.push(await aiFilePart(file));
-        content.push({ type: 'text', text: `${text ? 'Programme :\n' + text + '\n\n' : ''}Lis ce programme de voyage au Vietnam et découpe-le jour par jour. Pour chaque jour : la date si elle figure (sinon vide), la ville principale, un résumé d'une phrase, et la liste des éléments (visites, transports, vols, hôtels, circuits, repas) avec l'heure si indiquée. Liste aussi à part, dans « flights », TOUS les vols du document : chaque tronçon séparément (un vol avec escale = 2 vols), aller, vols intérieurs et retour, avec le passager si nommé (une ligne par passager). Ne rien inventer : seulement ce qui est dans le programme. Dates de référence si utiles : début saisi dans l'appli = ${S.tripStart || 'inconnu'}. Aujourd'hui = ${today()}.` });
+        content.push({ type: 'text', text: `${text ? 'Programme :\n' + text + '\n\n' : ''}Lis ce programme de voyage au Vietnam et découpe-le jour par jour. Pour chaque jour : la date si elle figure (sinon vide), la ville principale, un résumé d'une phrase, et la liste des éléments (visites, transports, vols, hôtels, circuits, repas) avec l'heure si indiquée. Liste aussi à part, dans « flights », TOUS les vols du document : chaque tronçon séparément (un vol avec escale = 2 vols, sans ligne récapitulative du trajet complet, sans répétition), aller, vols intérieurs et retour, avec le passager si nommé (une ligne par passager). Ne rien inventer : seulement ce qui est dans le programme. Dates de référence si utiles : début saisi dans l'appli = ${S.tripStart || 'inconnu'}. Aujourd'hui = ${today()}.` });
         const prog = await ai({ system: 'Tu es un assistant de voyage précis. Tu extrais fidèlement un programme de voyage, sans rien ajouter.', messages: [{ role: 'user', content }], schema: PROGRAM_SCHEMA, maxTokens: 32000, effort: 'medium', timeout: 300000 }).finally(() => clearInterval(tick));
         if (!prog.days?.length) throw new Error('Aucune journée trouvée dans ce document');
         let pdfId = '';
@@ -1580,7 +1580,7 @@ function flightDialog(f, day = '') {
       if (file) { const d = await storeFile(file, { type: 'flight', title: `${f.from}→${f.to} ${f.number}`, date: f.date }); f.docId = d.id; }
       const extras = f._extra || []; delete f._extra;
       S.flights = S.flights.filter(x => x.id !== f.id).concat(f);
-      addFlights(extras, f.docId);
+      addFlights(extras, f.docId); dedupeFlights();
       S.flights.forEach(x => extendTrip(x.date, x.date));
       save(); closeSheet(); renderAll(); toast('Vol enregistré ');
     };
@@ -2046,7 +2046,27 @@ function addFlights(list, docId = '') {
     if (same) { for (const k of FLIGHT_FIELDS) if (!same[k] && f[k]) same[k] = f[k]; if (!same.person && f.person) same.person = f.person; if (!same.docId && docId) same.docId = docId; continue; }
     S.flights.push(f); extendTrip(f.date, f.date); n++;
   }
-  return n;
+  return Math.max(0, n - dedupeFlights());
+}
+// Retire les doublons (même vol écrit autrement) et les lignes « récapitulatives » d'un vol avec escale
+const flightNo = x => (x || '').replace(/\s+/g, '').toUpperCase().replace(/^([A-Z0-9]{2})0+(?=\d)/, '$1');
+const paxKey = f => flightPerson(f) || slug(f.passenger || '').split('-').filter(w => w && !['mr', 'mrs', 'ms', 'mme', 'mlle', 'miss', 'mstr', 'chd', 'inf', 'm'].includes(w)).sort().join('-');
+const dayGap = (a, b) => a && b ? Math.abs((new Date(a) - new Date(b)) / 864e5) : 0;
+function dedupeFlights() {
+  const before = S.flights.length;
+  const samePax = (a, b) => !paxKey(a) || !paxKey(b) || paxKey(a) === paxKey(b);
+  const keep = [];
+  for (const f of [...S.flights].sort((a, b) => (b.barcode ? 2 : 0) + (b.docId ? 1 : 0) - (a.barcode ? 2 : 0) - (a.docId ? 1 : 0))) {
+    const o = keep.find(o => samePax(o, f) && dayGap(o.date, f.date) <= 1 && (flightNo(o.number) && flightNo(f.number) ? flightNo(o.number) === flightNo(f.number) : o.from === f.from && o.to === f.to));
+    if (!o) { keep.push(f); continue; }
+    for (const k of [...FLIGHT_FIELDS, 'person', 'docId']) if (!o[k] && f[k]) o[k] = f[k];
+    if (!o.barcode && f.barcode) o.barcode = f.barcode;
+  }
+  // Paris→Hanoï alors que Paris→Doha et Doha→Hanoï existent : la ligne globale est en trop
+  S.flights = keep.filter(f => !keep.some(a => a !== f && samePax(a, f) && a.from === f.from && a.to !== f.to && !f.barcode && keep.some(b => b !== f && b !== a && samePax(b, f) && b.from === a.to && b.to === f.to && dayGap(a.date, f.date) <= 2 && dayGap(b.date, f.date) <= 2 && (!flightNo(f.number) || [a, b].some(x => flightNo(x.number) === flightNo(f.number))))));
+  const removed = before - S.flights.length;
+  if (removed) save();
+  return removed;
 }
 const flightPerson = f => f.person || (people().find(n => f.passenger && slug(f.passenger).includes(slug(n))) || '');
 const forPerson = x => !UI.person || !(x.person ?? '') || x.person === UI.person;
@@ -2787,7 +2807,7 @@ async function aiReadTicket(file) {
   if (!okToSend('ce billet')) throw Object.assign(new Error('cancel'), { cancel: true });
   return ai({ system: 'Tu lis des billets d’avion et cartes d’embarquement. Réponds avec le JSON demandé. Laisse une chaîne vide si une information est absente. Codes aéroports IATA à 3 lettres, date AAAA-MM-JJ, heure HH:MM locale de départ.', effort: 'low', maxTokens: 4000,
     schema: { type: 'object', additionalProperties: false, required: ['flights'], properties: { flights: FLIGHTS_PROP } },
-    messages: [{ role: 'user', content: [await aiFilePart(file), { type: 'text', text: 'Extrais TOUS les vols de ce document : chaque tronçon séparément (un vol avec escale = 2 vols), aller et retour, et une ligne par passager si plusieurs passagers sont nommés.' }] }] });
+    messages: [{ role: 'user', content: [await aiFilePart(file), { type: 'text', text: 'Extrais TOUS les vols de ce document : chaque tronçon séparément (un vol avec escale = 2 vols, sans ligne récapitulative du trajet complet), aller et retour, chaque tronçon une seule fois par passager.' }] }] });
 }
 
 /* =========================================================
@@ -3042,6 +3062,7 @@ for (const c of CITIES) if (!city(c.id)) S.cities.push({ ...c, start: '', end: '
 save();
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => { });
 migratePhotos();
+if (dedupeFlights()) setTimeout(() => toast('Vols en double retirés'), 1500);
 startGeo();
 GEO.listeners.add(() => { if (UI.sub === 'explore' && UI.city && !render._geoOnce) { render._geoOnce = true; renderExplore(); } });
 window.addEventListener('online', () => toast('Connexion rétablie'));
