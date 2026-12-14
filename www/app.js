@@ -1314,7 +1314,10 @@ function bindShowBlock(v, docs) {
 /* =========================================================
    Import du programme (PDF) par l'IA, validé jour par jour
    ========================================================= */
-const PROGRAM_SCHEMA = { type: 'object', additionalProperties: false, required: ['title', 'start', 'days'], properties: {
+const FLIGHT_FIELDS = ['from', 'to', 'date', 'time', 'number', 'airline', 'pnr', 'seat', 'passenger'];
+const FLIGHTS_PROP = { type: 'array', description: 'TOUS les vols : chaque tronçon séparément (escales comprises), aller, vols intérieurs et retour, et une ligne par passager si plusieurs passagers sont nommés', items: { type: 'object', additionalProperties: false, required: FLIGHT_FIELDS, properties: Object.fromEntries(FLIGHT_FIELDS.map(k => [k, { type: 'string', description: { from: 'code IATA 3 lettres du départ', to: 'code IATA 3 lettres de l’arrivée', date: 'AAAA-MM-JJ du départ', time: 'HH:MM locale du départ', passenger: 'nom du passager tel qu’écrit, sinon vide' }[k] || 'sinon vide' }])) } };
+const PROGRAM_SCHEMA = { type: 'object', additionalProperties: false, required: ['title', 'start', 'days', 'flights'], properties: {
+  flights: FLIGHTS_PROP,
   title: { type: 'string', description: 'titre court du séjour' },
   start: { type: 'string', description: 'date du jour 1 au format AAAA-MM-JJ si elle est indiquée, sinon chaîne vide' },
   days: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['dayNumber', 'date', 'city', 'summary', 'items'], properties: {
@@ -1355,7 +1358,7 @@ function importProgramDialog() {
       try {
         const content = [];
         if (file) content.push(await aiFilePart(file));
-        content.push({ type: 'text', text: `${text ? 'Programme :\n' + text + '\n\n' : ''}Lis ce programme de voyage au Vietnam et découpe-le jour par jour. Pour chaque jour : la date si elle figure (sinon vide), la ville principale, un résumé d'une phrase, et la liste des éléments (visites, transports, vols, hôtels, circuits, repas) avec l'heure si indiquée. Ne rien inventer : seulement ce qui est dans le programme. Dates de référence si utiles : début saisi dans l'appli = ${S.tripStart || 'inconnu'}. Aujourd'hui = ${today()}.` });
+        content.push({ type: 'text', text: `${text ? 'Programme :\n' + text + '\n\n' : ''}Lis ce programme de voyage au Vietnam et découpe-le jour par jour. Pour chaque jour : la date si elle figure (sinon vide), la ville principale, un résumé d'une phrase, et la liste des éléments (visites, transports, vols, hôtels, circuits, repas) avec l'heure si indiquée. Liste aussi à part, dans « flights », TOUS les vols du document : chaque tronçon séparément (un vol avec escale = 2 vols), aller, vols intérieurs et retour, avec le passager si nommé (une ligne par passager). Ne rien inventer : seulement ce qui est dans le programme. Dates de référence si utiles : début saisi dans l'appli = ${S.tripStart || 'inconnu'}. Aujourd'hui = ${today()}.` });
         const prog = await ai({ system: 'Tu es un assistant de voyage précis. Tu extrais fidèlement un programme de voyage, sans rien ajouter.', messages: [{ role: 'user', content }], schema: PROGRAM_SCHEMA, maxTokens: 32000, effort: 'medium', timeout: 300000 }).finally(() => clearInterval(tick));
         if (!prog.days?.length) throw new Error('Aucune journée trouvée dans ce document');
         let pdfId = '';
@@ -1401,13 +1404,13 @@ function reviewProgram(prog, pdfId) {
   const finish = () => {
     const chosen = days.map((x, j) => ({ x, j, date: dateOf(x, j) })).filter(o => decisions[o.j]);
     if (!chosen.length) { closeSheet(); return toast('Rien n’a été ajouté'); }
-    openSheet(`<h2>Tout est prêt ${ic('sparkles')}</h2><p>${chosen.length} jour(s) validé(s) sur ${days.length}. Ajouter au voyage ?</p>
+    openSheet(`<h2>Tout est prêt ${ic('sparkles')}</h2><p>${chosen.length} jour(s) validé(s) sur ${days.length}${prog.flights?.length ? ` et ${prog.flights.length} vol(s) trouvé(s) (escales comprises)` : ''}. Ajouter au voyage ?</p>
       <div class="btns"><button class="btn ghost" id="redo">${ic('chevron-left')} Revoir</button><button class="btn" id="apply">Ajouter au voyage</button></div><div id="pr" class="small muted"></div>`, el => {
       $('#redo', el).onclick = () => { k = 0; step(); };
       $('#apply', el).onclick = async () => {
         $('#apply', el).disabled = true;
         await applyProgram(chosen, keepItem, prog, pdfId, m => { const p = $('#pr', el); if (p) p.textContent = m; });
-        closeSheet(); toast(`${chosen.length} jour(s) ajouté(s) `); go('days');
+        closeSheet(); toast(`${chosen.length} jour(s) ajouté(s)${prog._nFlights ? ` · ${prog._nFlights} vol(s) dans « Billets → Vols »` : ''}`, 4500); go('days');
       };
     });
   };
@@ -1429,6 +1432,7 @@ async function findOrCreateCity(name) {
 async function applyProgram(chosen, keepItem, prog, pdfId, progress) {
   if (prog.title) S.tripTitle ||= prog.title.length < 40 ? prog.title : '';
   const KIND = { transport: 'transport', flight: 'flight', hotel: 'hotel', circuit: 'circuit', food: 'food', other: 'ticket' };
+  const nFlights = addFlights(prog.flights, pdfId); prog._nFlights = nFlights;
   const have = new Set((await db.all()).map(d => `${d.date}|${slug(d.title || '')}`));
   for (const [n, { x, j, date }] of chosen.entries()) {
     progress(`Jour ${n + 1}/${chosen.length} : ${x.city}…`);
@@ -1452,6 +1456,7 @@ async function applyProgram(chosen, keepItem, prog, pdfId, progress) {
         p.selected = true; p.day = date; if (it.imageQuery && !p.imageQuery) p.imageQuery = it.imageQuery;
         if (it.time) { p.time = it.time; p.notes = p.notes || `Prévu à ${it.time}`; }
       } else {
+        if (it.type === 'flight' && prog.flights?.length) continue;
         const key = `${date}|${slug(it.name)}`; if (have.has(key)) continue; have.add(key);
         const meta = { id: uid(), created: Date.now(), type: 'ticket', kind: KIND[it.type] || 'ticket', title: it.name, time: it.time, note: it.note, day: date, date, mime: '', blob: null, thumb: null };
         if (it.type === 'hotel') { meta.addr = it.addr || ''; if (navigator.onLine) await geocodeHotel(meta); }
@@ -1505,12 +1510,13 @@ async function renderDocs() {
   let body = '';
   if (tab === 'flights') {
     const fs = [...S.flights].filter(f => !UI.person || !flightPerson(f) || flightPerson(f) === UI.person).sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
-    body = fs.map(f => `<div class="pass">
-      <div class="small" style="opacity:.85">${esc(f.airline || 'Vol')} ${esc(f.number || '')} · ${fmtDate(f.date)} ${esc(f.time || '')}</div>
+    let lastLeg = '';
+    body = fs.map(f => { const leg = flightLeg(f), who = flightPerson(f); const hd = leg !== lastLeg ? `<h3 class="sec">${ic('plane')} ${leg}</h3>` : ''; lastLeg = leg; return hd + `<div class="pass">
+      <div class="small" style="opacity:.85">${esc(f.airline || 'Vol')} ${esc(f.number || '')} · ${fmtDate(f.date)} ${esc(f.time || '')}${who ? ' · ' + esc(who) : ''}</div>
       <div class="route"><span>${esc(f.from || '???')}</span><span class="plane">${ic('plane')}</span><span>${esc(f.to || '???')}</span></div>
       <div class="small" style="opacity:.85;display:flex;justify-content:space-between"><span>${esc(AIRPORTS[f.from]?.name || '')}</span><span>${esc(AIRPORTS[f.to]?.name || '')}</span></div>
       <div class="meta" style="margin-top:10px"><div>Passager<b>${esc(f.passenger || '—')}</b></div><div>Siège<b>${esc(f.seat || '—')}</b></div><div>Réservation<b>${esc(f.pnr || '—')}</b></div></div>
-      <div class="actions">${f.barcode ? '<button data-qr="' + f.id + '">' + ic('qr-code') + ' QR / code</button>' : ''}${f.docId ? '<button data-fdoc="' + f.docId + '">' + ic('file-text') + ' Billet</button>' : ''}<button data-fedit="${f.id}">${ic('pencil')}</button></div></div>`).join('')
+      <div class="actions">${f.barcode ? '<button data-qr="' + f.id + '">' + ic('qr-code') + ' QR / code</button>' : ''}${f.docId ? '<button data-fdoc="' + f.docId + '">' + ic('file-text') + ' Billet</button>' : ''}<button data-fedit="${f.id}">${ic('pencil')}</button></div></div>`; }).join('')
       || '<div class="empty"><div class="big">' + ic('plane') + '</div>Ajoutez vos vols. Importez la carte d’embarquement (photo, capture ou PDF) : l’appli lit le QR code et le réaffiche en grand.</div>';
     body += `<button class="btn block" id="addFlight">${ic('plus')} Ajouter un vol</button>
       <p class="small muted">Conseil : si la compagnie propose « Ajouter à Apple Wallet / Google Wallet », faites-le aussi : c’est le plus fiable à l’embarquement. Gardez une capture d’écran en secours.</p>`;
@@ -1574,7 +1580,7 @@ function flightDialog(f, day = '') {
       if (file) { const d = await storeFile(file, { type: 'flight', title: `${f.from}→${f.to} ${f.number}`, date: f.date }); f.docId = d.id; }
       const extras = f._extra || []; delete f._extra;
       S.flights = S.flights.filter(x => x.id !== f.id).concat(f);
-      extras.forEach(x => S.flights.push({ id: uid(), from: (x.from || '').toUpperCase(), to: (x.to || '').toUpperCase(), date: x.date || '', time: x.time || '', number: x.number || '', airline: x.airline || '', pnr: x.pnr || '', seat: x.seat || '', passenger: x.passenger || '', docId: f.docId, barcode: null }));
+      addFlights(extras, f.docId);
       S.flights.forEach(x => extendTrip(x.date, x.date));
       save(); closeSheet(); renderAll(); toast('Vol enregistré ');
     };
@@ -2018,6 +2024,30 @@ async function askGuide(q) {
 // ----- La famille : chaque billet / document peut appartenir à quelqu'un -----
 const people = () => (S.people || []).map(s => (s || '').trim()).filter(Boolean);
 const personSel = (cur = '') => people().length ? `<label>Pour qui ?</label><select id="person"><option value="">Toute la famille</option>${people().map(n => `<option ${cur === n ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>` : '';
+const VN_AIRPORTS = new Set(['HAN', 'SGN', 'DAD', 'HUI', 'CXR', 'PQC', 'DLI', 'VCA', 'HPH', 'VDO', 'DIN', 'VII', 'UIH', 'BMV', 'THD', 'VCL', 'TBB', 'VCS', 'VKG', 'PXU', 'CAH', 'VDH']);
+function flightLeg(f) {
+  const a = VN_AIRPORTS.has(f.from), b = VN_AIRPORTS.has(f.to);
+  if (a && b) return 'Vols intérieurs';
+  if (b) return 'Aller';
+  if (a) return 'Retour';
+  const vn = S.flights.filter(x => VN_AIRPORTS.has(x.from) || VN_AIRPORTS.has(x.to)).map(x => x.date).filter(Boolean).sort();
+  const ref = vn[0] || S.tripStart || '';
+  return !ref || (f.date || '') <= ref ? 'Aller' : 'Retour';
+}
+// Ajoute des vols lus par l'IA, sans doublon, en les rangeant par personne
+function addFlights(list, docId = '') {
+  let n = 0;
+  for (const x of list || []) {
+    const f = { id: uid(), docId, barcode: null, ...Object.fromEntries(FLIGHT_FIELDS.map(k => [k, String(x[k] || '').trim()])) };
+    f.from = f.from.toUpperCase(); f.to = f.to.toUpperCase(); f.number = f.number.replace(/\s+/g, '').toUpperCase();
+    if (!f.from && !f.to && !f.number) continue;
+    f.person = people().find(n => f.passenger && slug(f.passenger).includes(slug(n))) || '';
+    const same = S.flights.find(o => o.date === f.date && (f.number && o.number ? o.number.replace(/\s+/g, '').toUpperCase() === f.number : o.from === f.from && o.to === f.to) && (!o.passenger || !f.passenger || slug(o.passenger) === slug(f.passenger)));
+    if (same) { for (const k of FLIGHT_FIELDS) if (!same[k] && f[k]) same[k] = f[k]; if (!same.person && f.person) same.person = f.person; if (!same.docId && docId) same.docId = docId; continue; }
+    S.flights.push(f); extendTrip(f.date, f.date); n++;
+  }
+  return n;
+}
 const flightPerson = f => f.person || (people().find(n => f.passenger && slug(f.passenger).includes(slug(n))) || '');
 const forPerson = x => !UI.person || !(x.person ?? '') || x.person === UI.person;
 const personChips = () => people().length ? `<div class="chips pchips">${['', ...people()].map(n => `<button class="chip ${(UI.person || '') === n ? 'on' : ''}" data-person="${esc(n)}">${n ? ic('user') + ' ' + esc(n) : 'Toute la famille'}</button>`).join('')}</div>` : '';
@@ -2755,10 +2785,9 @@ function pasteListDialog(c) {
 async function aiReadTicket(file) {
   if (!aiProvider()) throw Object.assign(new Error('nokey'), { nokey: true });
   if (!okToSend('ce billet')) throw Object.assign(new Error('cancel'), { cancel: true });
-  const f = { type: 'string' };
   return ai({ system: 'Tu lis des billets d’avion et cartes d’embarquement. Réponds avec le JSON demandé. Laisse une chaîne vide si une information est absente. Codes aéroports IATA à 3 lettres, date AAAA-MM-JJ, heure HH:MM locale de départ.', effort: 'low', maxTokens: 4000,
-    schema: { type: 'object', additionalProperties: false, required: ['flights'], properties: { flights: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['from', 'to', 'date', 'time', 'number', 'airline', 'pnr', 'seat', 'passenger'], properties: { from: f, to: f, date: f, time: f, number: f, airline: f, pnr: f, seat: f, passenger: f } } } } },
-    messages: [{ role: 'user', content: [await aiFilePart(file), { type: 'text', text: 'Extrais tous les vols de ce billet.' }] }] });
+    schema: { type: 'object', additionalProperties: false, required: ['flights'], properties: { flights: FLIGHTS_PROP } },
+    messages: [{ role: 'user', content: [await aiFilePart(file), { type: 'text', text: 'Extrais TOUS les vols de ce document : chaque tronçon séparément (un vol avec escale = 2 vols), aller et retour, et une ligne par passager si plusieurs passagers sont nommés.' }] }] });
 }
 
 /* =========================================================
