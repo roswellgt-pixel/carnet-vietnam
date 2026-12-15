@@ -199,11 +199,15 @@ $('#plusBtn').addEventListener('click', quickAdd);
    Feuille du bas (sheet) & plein écran
    ========================================================= */
 // Avant de fermer ou remplacer une fenêtre : tout texte modifié est enregistré
+let flushing = false;
 function flushSheet() {
-  const body = $('#sheet-body'); if (!body?.firstChild) return;
-  const hook = UI.sheetSave; UI.sheetSave = null;
-  body.querySelectorAll('textarea').forEach(x => { if (x.value !== x.defaultValue) x.dispatchEvent(new Event('change', { bubbles: true })); });
-  if (hook) try { hook(); } catch { }
+  const body = $('#sheet-body'); if (flushing || !body?.firstChild) return;
+  flushing = true;
+  try {
+    const hook = UI.sheetSave; UI.sheetSave = null;
+    body.querySelectorAll('textarea, input:not([type=file]):not([type=checkbox]):not([type=radio]):not([type=button])').forEach(x => { if (x.value !== x.defaultValue) { x.defaultValue = x.value; x.dispatchEvent(new Event('change', { bubbles: true })); } });
+    if (hook) try { hook(); } catch { }
+  } finally { flushing = false; }
 }
 function addSaveBtn(ta, done) {
   const b = document.createElement('button'); b.type = 'button'; b.className = 'btn block save-btn'; b.innerHTML = `${ic('check')} Enregistrer`;
@@ -251,6 +255,7 @@ window.addEventListener('popstate', () => { if (ignorePop) { ignorePop = false; 
 function userCloseSheet() { UI.openDay = null; closeSheet(); }
 function closeSheet() { flushSheet(); $('#sheet').classList.remove('tall'); $('#sheet').classList.add('hidden'); $('#sheet-backdrop').classList.add('hidden'); $('#sheet-body').innerHTML = ''; syncBack(); }
 $('#sheet-backdrop').addEventListener('click', userCloseSheet);
+$('#sheet-close').addEventListener('click', userCloseSheet);
 let sheetY0 = null;
 $('#sheet').addEventListener('touchstart', e => { sheetY0 = $('#sheet').scrollTop <= 0 ? e.touches[0].clientY : null; }, { passive: true });
 $('#sheet').addEventListener('touchend', e => { if (sheetY0 != null && e.changedTouches[0].clientY - sheetY0 > 110) userCloseSheet(); sheetY0 = null; });
@@ -786,7 +791,7 @@ function phrasesSheet() {
     <div class="list">${PHRASES.map((p, i) => `<div class="row tap" data-ph="${i}"><div class="grow"><div class="t">${esc(p[1])}</div><div class="s">${esc(p[0])} · <i>${esc(p[2])}</i></div></div><span class="chev">${ic('maximize-2')}</span></div>`).join('')}</div>
     <button class="btn sec block" id="tr">${ic('sparkles')} Traduire une autre phrase</button>`, el => {
     $$('[data-ph]', el).forEach(r => r.onclick = () => { const p = PHRASES[r.dataset.ph]; showPhrase(p[1], p[0]); });
-    $('#tr', el).onclick = translateDialog;
+    $('#tr', el).onclick = () => translateDialog();
   });
 }
 
@@ -1698,7 +1703,7 @@ async function viewDoc(id) {
   if (d.kind) return openSheet(`<h2>${kindIcon(d)} ${esc(d.title || '')}</h2>
     <div class="muted">${d.day ? fmtDateLong(d.day) : ''}${d.time ? ' · ' + esc(d.time) : ''}</div>
     ${d.note ? `<div class="card" style="margin-top:12px;white-space:pre-wrap">${esc(d.note)}</div>` : ''}
-    <div class="btns">${d.blob ? '<button class="btn" id="file">Voir le billet</button>' : ''}<button class="btn ghost" id="edit">Modifier</button></div>`, el => {
+    <div class="btns">${d.blob ? `<button class="btn" id="file">${ic('maximize-2')} ${d.type === 'doc' || d.kind === 'passport' ? 'Voir en grand' : 'Voir le billet'}</button>` : ''}<button class="btn ghost" id="edit">Modifier</button></div>`, el => {
     $('#file', el)?.addEventListener('click', () => viewDocFile(id));
     $('#edit', el).onclick = () => planItemDialog({ doc: d });
   });
@@ -2329,6 +2334,7 @@ function addMics(root) {
   });
 }
 function translateDialog(pre = '') {
+  if (typeof pre !== 'string') pre = '';
   S.trHist ||= [];
   const auto = S.settings.autoSpeak !== false;
   openSheet(`<h2>${ic('languages')} Traduire</h2>

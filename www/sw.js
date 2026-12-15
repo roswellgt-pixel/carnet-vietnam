@@ -1,5 +1,5 @@
 // Service worker : appli disponible hors-ligne + cache des cartes et photos consultées
-const VERSION = 'v32';
+const VERSION = 'v33';
 const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'data.js', 'version.js', 'manifest.webmanifest',
   'vendor/leaflet/leaflet.js', 'vendor/leaflet/leaflet.css', 'vendor/font/font.css', 'vendor/icons.js', 'img/villes/credits.js', 'icons/icon-192.png', 'icons/apple-touch-icon.png'];
 const LAZY = ['vendor/anthropic-sdk.mjs', 'vendor/zxing.min.js', 'vendor/bwip-js-min.js', 'vendor/pdf.min.mjs', 'vendor/pdf.worker.min.mjs'];

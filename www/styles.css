@@ -658,3 +658,5 @@ body.locked #views, body.locked #tabbar, body.locked #topbar { visibility: hidde
 .voice-btn { background: color-mix(in srgb, var(--accent) 14%, var(--card)); color: var(--accent); border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent); }
 .papers-btn { background: var(--accent); color: #fff; font-size: 1.05rem; padding: 14px; }
 .save-btn { margin-top: 8px; background: color-mix(in srgb, #1a9b5b 16%, var(--card)); color: #137a47; border: 1px solid color-mix(in srgb, #1a9b5b 40%, transparent); }
+#sheet-close { position: sticky; top: 0; float: right; margin: -6px -4px 0 8px; z-index: 5; width: 40px; height: 40px; border-radius: 50%; border: 1px solid var(--line, #ddd); background: var(--card, #fff); color: var(--ink, #222); font-size: 18px; line-height: 1; box-shadow: 0 2px 8px rgba(0,0,0,.12); }
+#sheet:has(#dclose) #sheet-close { display: none; }
