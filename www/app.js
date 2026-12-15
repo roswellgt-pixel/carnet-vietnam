@@ -198,7 +198,20 @@ $('#plusBtn').addEventListener('click', quickAdd);
 /* =========================================================
    Feuille du bas (sheet) & plein écran
    ========================================================= */
+// Avant de fermer ou remplacer une fenêtre : tout texte modifié est enregistré
+function flushSheet() {
+  const body = $('#sheet-body'); if (!body?.firstChild) return;
+  const hook = UI.sheetSave; UI.sheetSave = null;
+  body.querySelectorAll('textarea').forEach(x => { if (x.value !== x.defaultValue) x.dispatchEvent(new Event('change', { bubbles: true })); });
+  if (hook) try { hook(); } catch { }
+}
+function addSaveBtn(ta, done) {
+  const b = document.createElement('button'); b.type = 'button'; b.className = 'btn block save-btn'; b.innerHTML = `${ic('check')} Enregistrer`;
+  b.onclick = () => { ta.dispatchEvent(new Event('change', { bubbles: true })); ta.defaultValue = ta.value; done?.(); toast('Enregistré ✓'); };
+  (ta.nextElementSibling?.classList.contains('mic-btn') ? ta.nextElementSibling : ta).after(b);
+}
 function openSheet(html, onMount) {
+  flushSheet();
   UI.sheetIsDay = false;
   $('#sheet-body').innerHTML = html; $('#sheet').classList.remove('hidden'); $('#sheet-backdrop').classList.remove('hidden');
   $('#sheet').scrollTop = 0; onMount?.($('#sheet-body')); addMics($('#sheet-body')); syncBack();
@@ -236,7 +249,7 @@ function handleBack() {
 }
 window.addEventListener('popstate', () => { if (ignorePop) { ignorePop = false; return; } backArmed = false; handleBack(); syncBack(); });
 function userCloseSheet() { UI.openDay = null; closeSheet(); }
-function closeSheet() { $('#sheet').classList.remove('tall'); $('#sheet').classList.add('hidden'); $('#sheet-backdrop').classList.add('hidden'); $('#sheet-body').innerHTML = ''; syncBack(); }
+function closeSheet() { flushSheet(); $('#sheet').classList.remove('tall'); $('#sheet').classList.add('hidden'); $('#sheet-backdrop').classList.add('hidden'); $('#sheet-body').innerHTML = ''; syncBack(); }
 $('#sheet-backdrop').addEventListener('click', userCloseSheet);
 let sheetY0 = null;
 $('#sheet').addEventListener('touchstart', e => { sheetY0 = $('#sheet').scrollTop <= 0 ? e.touches[0].clientY : null; }, { passive: true });
@@ -545,7 +558,8 @@ async function openPlace(id) {
       if (ok && $('#viFix', el) && !$('#sheet').classList.contains('hidden')) { const top = $('#sheet').scrollTop; openPlace(id).then(() => { $('#sheet').scrollTop = top; }); render(); }
       else if (!ok && $('#viFix', el)) $('#viFix', el).textContent = 'Nom vietnamien introuvable pour l’instant (pas de connexion ?). Réessayez plus tard.';
     });
-    $('#notes', el).onchange = e => { p.notes = e.target.value; save(); };
+    $('#notes', el).onchange = $('#notes', el).oninput = e => { p.notes = e.target.value; save(); };
+    addMics(el); addSaveBtn($('#notes', el));
     $('#addSouv', el).onclick = () => photoMenu({ placeId: p.id, date: p.day || '' });
     bindTiles(el);
     $('#askAI', el).onclick = () => { closeSheet(); askGuide(`Nous sommes à ${c?.name}. Donne-nous des conseils pratiques pour visiter « ${p.name} » (${p.vi}) : comment y aller, horaires/prix à vérifier, quoi voir, pièges à éviter, et ce qu'on peut faire juste à côté.`); };
@@ -1048,6 +1062,7 @@ async function renderHome() {
     ${hotel ? `<h3 class="sec">Ce soir</h3><div class="hwrap">${hotelCardHTML(hotel)}</div>` : ''}
     ${tk ? `<div class="tk"><span class="ico" data-k="${tk.from ? 'flight' : 'food'}">${tk.from ? ic('plane') : kindIcon(tk)}</span><span class="tx"><div class="t">${esc(tk.from ? `Vol ${tk.from} → ${tk.to}` : tk.title || 'Billet')}</div><div class="s">${esc(tk.from ? [tk.airline, tk.number, tk.time].filter(Boolean).join(' · ') : (tk.note || '').split('\n')[0])}</div></span><button class="btn sm" id="tkShow">${ic('qr-code')} Montrer</button></div>` : ''}
     <div class="btns" style="margin-top:14px"><button class="btn ghost" id="hDay">${ic('calendar-days')} Toute la journée</button><button class="btn ghost" id="hTr">${ic('languages')} Traduire</button></div>
+    <button class="btn block papers-btn" id="hPapers" style="margin-top:10px">${ic('id-card')} Passeports & papiers</button>
     <button class="btn block voice-btn" id="hVoice" style="margin-top:10px">${ic('mic')} Parler à l’appli</button>${voiceHelp()}`;
   $('#nowCard', v).onclick = () => cur ? itemAct(cur) : daySheet(d);
   $('#nowSouv', v)?.addEventListener('click', () => photoMenu({ date: d, placeId: cur.place?.id }));
@@ -1060,6 +1075,7 @@ async function renderHome() {
   $('#hDay', v).onclick = () => daySheet(d);
   $('#hTr', v).onclick = () => translateDialog();
   $('#hVoice', v).onclick = voiceCommand;
+  $('#hPapers', v).onclick = passportsSheet;
   bindHotel(v, docs);
   (cur?.place ? imgFor(cur, c).then(cachedImg) : dayImage(d, false)).then(u => { if (!u) return; const im = new Image(); im.alt = ''; im.onload = () => $('#nowCard', v)?.prepend(im); im.src = u; });
 }
@@ -1187,7 +1203,9 @@ async function daySheet(d, pane) {
     $('#addSouv', el).onclick = () => photoMenu({ date: d });
     $('#addNote', el).onclick = () => journalDialog({ date: d, noteOnly: true });
     $('#addDocD', el).onclick = () => addDocDialog({ day: d }, () => daySheet(d, 'lived'));
+    $('#note', el).oninput = e => { info.note = e.target.value; save(); };
     $('#note', el).onchange = e => { info.note = e.target.value; save(); writeDayText(d); };
+    addMics(el); addSaveBtn($('#note', el));
     $('#valid', el).onclick = () => { toggleValidate(d); toast(dayInfo(d).validated ? 'Journée validée ✓' : 'Validation retirée'); daySheet(d); render(); };
     $('#prev', el).onclick = () => daySheet(days[i - 1]);
     $('#next', el).onclick = () => daySheet(days[i + 1]);
@@ -1267,13 +1285,13 @@ async function showBlockHTML(docs) {
   const passes = nf ? fs.filter(f => f.date === nf.date && (f.number || '') === (nf.number || '') && (f.from || '') === (nf.from || '')).filter(f => !UI.person || flightPerson(f) === UI.person || !flightPerson(f)) : [];
   const hotel = hotelFor(t, docs) || docs.filter(x => x.kind === 'hotel' && (x.day || '') >= t).sort((a, b) => a.day.localeCompare(b.day))[0];
   const nTk = docs.filter(x => x.type === 'ticket' && x.kind !== 'hotel' && forPerson(x)).length;
-  const nDoc = docs.filter(x => x.type === 'doc' && forPerson(x)).length;
+  const nDoc = docs.filter(x => isPaper(x) && forPerson(x)).length;
   const passHTML = f => `<div class="bpass">
       <div class="top"><div class="hd"><span>${esc([f.airline, f.number].filter(Boolean).join(' · ').toUpperCase() || 'VOL')}</span><span>${esc(fmtDate(f.date).toUpperCase())}</span></div>
         <div class="rt"><span><div class="code">${esc(f.from || '???')}</div><div class="city">${esc((AIRPORTS[f.from]?.name || '').split(' – ')[0])}${f.time ? ' · ' + esc(f.time) : ''}</div></span>${ic('plane')}<span style="text-align:right"><div class="code">${esc(f.to || '???')}</div><div class="city">${esc((AIRPORTS[f.to]?.name || '').split(' – ')[0])}</div></span></div></div>
       <div class="bot"><button class="qr ${f.barcode ? 'has' : ''}" data-bpqr="${f.id}">${f.barcode ? '' : 'Ajouter le QR du billet'}</button>
         <div class="f"><div><small>Passager</small><b>${esc(f.passenger || flightPerson(f) || '—')}</b></div><div><small>Siège</small><b>${esc(f.seat || '—')}</b></div><div><small>Réservation</small><b>${esc(f.pnr || '—')}</b></div></div></div></div>`;
-  return `<div class="tuto-line">${tutoButton('billets')}</div>${personChips()}
+  return `<button class="btn block papers-btn" id="topPapers">${ic('id-card')} Passeports & papiers${nDoc ? ' · ' + nDoc : ''}</button><div class="tuto-line">${tutoButton('billets')}</div>${personChips()}
     ${passes.length ? `<div class="passes ${passes.length > 1 ? 'multi' : ''}">${passes.map(passHTML).join('')}</div>${passes.length > 1 ? `<p class="small muted" style="text-align:center;margin:6px 0 0">← ${passes.length} cartes d’embarquement, glissez →</p>` : ''}` : `<button class="offc" id="addFl"><span class="ico" data-k="flight">${ic('plane')}</span><span class="tx"><span class="t">Ajouter vos cartes d’embarquement</span><span class="s">Une par personne : le QR est relu et réaffiché en grand</span></span></button>`}
     <h3 class="sec">À portée de main</h3>
     <div class="qrows">
@@ -1286,6 +1304,7 @@ async function showBlockHTML(docs) {
     <h3 class="sec" id="wallet">Tout le portefeuille</h3>`;
 }
 function bindShowBlock(v, docs) {
+  $('#topPapers', v)?.addEventListener('click', passportsSheet);
   $$('[data-person]', v).forEach(b => b.onclick = () => { UI.person = b.dataset.person; renderDocs(); });
   $('#addFl', v)?.addEventListener('click', () => flightDialog());
   $$('[data-bpqr]', v).forEach(q => {
@@ -1760,7 +1779,14 @@ function journalDialog({ entry, placeId, date, noteOnly = false, files = [] } = 
     if (isIOS && !FS()) $('.photo-pick', el).outerHTML = `<p class="small muted" style="margin:0 0 8px">Sur iPhone, photos et vidéos restent dans l’appli Photos (non prises en charge ici).</p>`;
     $('#jfiles', el).onchange = ev => { newFiles.push(...ev.target.files); ev.target.value = ''; drawPrev(); sumGeo(); };
     $$('[data-mood]', el).forEach(b => b.onclick = () => { e.mood = e.mood === b.dataset.mood ? '' : b.dataset.mood; $$('[data-mood]', el).forEach(x => x.classList.toggle('on', x.dataset.mood === e.mood)); });
+    UI.sheetSave = () => {
+      const t = $('#txt', el)?.value.trim(); if (!t || t === (e.text || '').trim()) return;
+      e.text = t; e.placeId = $('#pl', el).value; e.date = $('#dt', el).value || e.date || today(); e.time = $('#tm', el).value;
+      S.journal = S.journal.filter(x => x.id !== e.id).concat(e); save(); writeDayText(e.date);
+      toast(newFiles.length ? 'Texte enregistré (rouvrez-le pour ajouter les photos)' : 'Note enregistrée ✓', 3500); setTimeout(render, 0);
+    };
     $('#ok', el).onclick = async () => {
+      UI.sheetSave = null;
       e.text = $('#txt', el).value.trim(); e.placeId = $('#pl', el).value; e.date = $('#dt', el).value || today(); e.time = $('#tm', el).value;
       if (!e.text && !newFiles.length && !e.photoIds.length && !e.placeId) return toast('Ajoutez une photo, une vidéo ou quelques mots');
       const p = e.placeId && place(e.placeId);
@@ -1773,6 +1799,7 @@ function journalDialog({ entry, placeId, date, noteOnly = false, files = [] } = 
     };
     $('#del', el)?.addEventListener('click', async () => {
       if (!confirm('Supprimer ce souvenir et ses photos ?')) return;
+      UI.sheetSave = null;
       for (const id of e.photoIds) await db.del(id);
       S.journal = S.journal.filter(x => x.id !== e.id); save(); closeSheet(); render();
     });
@@ -2162,16 +2189,21 @@ function toggleValidate(d, on) {
 }
 
 // ----- Passeports & documents, rangés par personne -----
+const isPaper = x => x.type === 'doc' || x.kind === 'passport' || /passe?port|visa|identit|\bcni\b/i.test(x.title || '');
 async function passportsSheet() {
   if (!(await unlockDocs())) return;
-  const docs = (await db.all()).filter(x => x.type === 'doc');
+  const all = await db.all();
+  const docs = all.filter(isPaper);
+  const others = all.filter(x => !isPaper(x) && x.type === 'ticket' && x.blob);
   const groups = [...people(), ''];
   openSheet(`<h2>${ic('id-card')} Passeports & documents</h2>
     <p class="small muted" style="margin-top:0">Rangés par personne · jamais envoyés à l’IA · ${S.settings.pinHash ? 'protégés par le code' : 'ajoutez un code dans les Réglages pour les protéger'}</p>
     ${!people().length ? `<div class="notice" id="setPeople">Indiquez les prénoms des 3 voyageurs (Réglages → Voyageurs) pour séparer les papiers de chacun.</div>` : ''}
     ${groups.map(n => { const ds = docs.filter(x => (x.person || '') === n); if (!n && !ds.length && people().length) return ''; return `<h3 class="sec">${n ? ic('user') + ' ' + esc(n) : 'Toute la famille'}</h3>
       ${ds.length ? `<div class="grid3">${ds.map(tileHTML).join('')}</div>` : '<div class="empty small">Aucun document.</div>'}
-      <button class="btn ghost block" style="margin-top:8px" data-addp="${esc(n)}">${ic('plus')} Ajouter ${n ? 'pour ' + esc(n) : 'un document'}</button>`; }).join('')}`, el => {
+      <button class="btn ghost block" style="margin-top:8px" data-addp="${esc(n)}">${ic('plus')} Ajouter ${n ? 'pour ' + esc(n) : 'un document'}</button>`; }).join('')}
+    ${others.length ? `<h3 class="sec">${ic('ticket')} Autres papiers enregistrés</h3><p class="small muted" style="margin-top:0">Billets et réservations avec une image ou un PDF.</p><div class="grid3">${others.map(tileHTML).join('')}</div>` : ''}
+    <p class="small muted" style="margin-top:14px">${ic('info')} Ajoutés sur l’autre téléphone ? Ils arrivent ici après la synchro : Réglages → Synchroniser → Recevoir.</p>`, el => {
     $('#setPeople', el)?.addEventListener('click', openSettings);
     $$('[data-addp]', el).forEach(b => b.onclick = () => planItemDialog({ kind: 'passport', person: b.dataset.addp }));
     bindTiles(el);
@@ -3062,6 +3094,7 @@ for (const c of CITIES) if (!city(c.id)) S.cities.push({ ...c, start: '', end: '
 save();
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => { });
 migratePhotos();
+db.all().then(ds => ds.filter(d => d.kind === 'passport' && d.type !== 'doc').forEach(d => db.put({ ...d, type: 'doc' }))).catch(() => { });
 if (dedupeFlights()) setTimeout(() => toast('Vols en double retirés'), 1500);
 startGeo();
 GEO.listeners.add(() => { if (UI.sub === 'explore' && UI.city && !render._geoOnce) { render._geoOnce = true; renderExplore(); } });

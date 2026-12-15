@@ -656,3 +656,5 @@ body.locked #views, body.locked #tabbar, body.locked #topbar { visibility: hidde
 .rec-dot { width: 64px; height: 64px; border-radius: 50%; margin: 0 auto; background: #E5484D; animation: recp 1.2s ease-in-out infinite; }
 @keyframes recp { 0%,100% { transform: scale(.85); opacity: .75 } 50% { transform: scale(1); opacity: 1 } }
 .voice-btn { background: color-mix(in srgb, var(--accent) 14%, var(--card)); color: var(--accent); border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent); }
+.papers-btn { background: var(--accent); color: #fff; font-size: 1.05rem; padding: 14px; }
+.save-btn { margin-top: 8px; background: color-mix(in srgb, #1a9b5b 16%, var(--card)); color: #137a47; border: 1px solid color-mix(in srgb, #1a9b5b 40%, transparent); }
