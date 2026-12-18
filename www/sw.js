@@ -1,5 +1,5 @@
 // Service worker : appli disponible hors-ligne + cache des cartes et photos consultées
-const VERSION = 'v34';
+const VERSION = 'v35';
 const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'data.js', 'version.js', 'manifest.webmanifest',
   'vendor/leaflet/leaflet.js', 'vendor/leaflet/leaflet.css', 'vendor/font/font.css', 'vendor/icons.js', 'img/villes/credits.js', 'icons/icon-192.png', 'icons/apple-touch-icon.png'];
 const LAZY = ['vendor/anthropic-sdk.mjs', 'vendor/zxing.min.js', 'vendor/bwip-js-min.js', 'vendor/pdf.min.mjs', 'vendor/pdf.worker.min.mjs'];
@@ -27,7 +27,8 @@ self.addEventListener('fetch', e => {
   }
   // Fichiers de l'appli : réseau d'abord (mises à jour), sinon cache
   if (url.origin === location.origin) {
-    e.respondWith(fetch(e.request).then(r => { const cp = r.clone(); caches.open('shell-' + VERSION).then(c => c.put(e.request, cp)); return r; })
+    if (url.pathname.endsWith('.apk')) return;
+    e.respondWith(fetch(e.request, { cache: 'no-cache' }).then(r => { const cp = r.clone(); caches.open('shell-' + VERSION).then(c => c.put(e.request, cp)); return r; })
       .catch(() => caches.match(e.request, { ignoreSearch: true }).then(r => r || caches.match('index.html'))));
   }
 });

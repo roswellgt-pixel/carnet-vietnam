@@ -2940,10 +2940,12 @@ function openSettings() {
       <div class="row tap" id="phr"><div class="grow"><div class="t">Phrases utiles en vietnamien</div></div><span class="chev">${ic('chevron-right')}</span></div>
     </div>
     <p class="small muted">${isIOS ? 'iPhone : dans Safari, Partager → « Sur l’écran d’accueil ».' : 'Android : installez l’APK, ou menu ⋮ de Chrome → « Installer l’application ».'}<br>Cartes © OpenStreetMap · Itinéraires FOSSGIS · Photos Wikimedia Commons · <a href="#" id="credits">Auteurs des photos des villes</a></p>
+    <button class="btn ghost block" id="chkUpd" style="margin-top:14px">${ic('download')} Vérifier les mises à jour</button>
     <p class="version">Version ${APP_VERSION} · ${fmtDateLong(APP_DATE)}</p>
     <button class="btn danger block" id="reset">Tout réinitialiser</button>`, el => {
     $('#tutoBtn', el).onclick = () => { closeSheet(); tutorialsSheet(); };
     $('#storeBtn', el).onclick = () => { closeSheet(); storageSheet(); };
+    $('#chkUpd', el)?.addEventListener('click', () => checkUpdate(true));
     $('#credits', el).onclick = e => { e.preventDefault(); openSheet(`<h2>Photos des villes</h2><p class="small muted">Photos de Wikimedia Commons, utilisées selon leur licence.</p><div class="list">${CITIES.flatMap(c => (CITY_PHOTOS[c.id] || []).map(x => `<div class="row"><img src="img/villes/${x.f}" alt="" style="width:64px;height:44px;object-fit:cover;border-radius:8px"><div class="grow"><div class="t">${esc(c.name)}</div><div class="s">${esc(x.author)} · ${esc(x.lic)}<br><a href="#" data-url="${esc(x.src)}">Source</a></div></div></div>`)).join('')}</div>`, s2 => $$('[data-url]', s2).forEach(a => a.onclick = ev => { ev.preventDefault(); openURL(a.dataset.url); })); };
     $('#mkey', el).onchange = e => { S.settings.mapKey = cleanKey(e.target.value); e.target.value = S.settings.mapKey; save(); refreshTiles(); };
     $('#mtest', el).onclick = async () => {
@@ -3100,6 +3102,35 @@ for (const p of PLACES) { const id = `${p.cityId}-${slug(p.name)}`; if (!place(i
 for (const c of CITIES) if (!city(c.id)) S.cities.push({ ...c, start: '', end: '', order: S.cities.length, custom: false });
 save();
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => { });
+// ----- Nouvelle version disponible ? (vérifié à l'ouverture et au retour dans l'appli) -----
+const UPDATE_SITE = 'https://roswellgt-pixel.github.io/carnet-vietnam/';
+const APK_URL = UPDATE_SITE + 'vietnam-trip.apk';
+async function latestVersion() {
+  const r = await fetch(UPDATE_SITE + 'version.js?t=' + Date.now(), { cache: 'no-store' });
+  const m = (await r.text()).match(/APP_VERSION\s*=\s*(\d+)/); return m ? +m[1] : 0;
+}
+async function applyUpdate() {
+  if (FS()) { openURL(APK_URL); toast('Téléchargement de la nouvelle version… ouvrez le fichier pour l’installer (vos données sont gardées).', 7000); return; }
+  try { const reg = await navigator.serviceWorker?.getRegistration(); await reg?.update(); } catch { }
+  location.reload();
+}
+async function checkUpdate(manual = false) {
+  if (!manual && (!navigator.onLine || Date.now() - (checkUpdate.t || 0) < 30 * 60e3)) return;
+  checkUpdate.t = Date.now();
+  try {
+    const v = await latestVersion();
+    if (v > APP_VERSION) {
+      if ($('#updBar')) return v;
+      const bar = document.createElement('div'); bar.id = 'updBar'; bar.className = 'upd-bar'; bar.setAttribute('role', 'status');
+      bar.innerHTML = `<span>${ic('download')} Version ${v} disponible</span><button class="btn" id="updGo">${FS() ? 'Télécharger' : 'Mettre à jour'}</button><button class="upd-x" id="updX" aria-label="Plus tard">✕</button>`;
+      document.body.appendChild(bar);
+      $('#updGo', bar).onclick = applyUpdate; $('#updX', bar).onclick = () => bar.remove();
+    } else if (manual) toast(`C’est la dernière version (${APP_VERSION}) ✓`);
+    return v;
+  } catch { if (manual) toast('Pas de connexion : impossible de vérifier.'); }
+}
+setTimeout(() => checkUpdate(), 4000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkUpdate(); });
 migratePhotos();
 db.all().then(ds => ds.filter(d => d.kind === 'passport' && d.type !== 'doc').forEach(d => db.put({ ...d, type: 'doc' }))).catch(() => { });
 if (dedupeFlights()) setTimeout(() => toast('Vols en double retirés'), 1500);

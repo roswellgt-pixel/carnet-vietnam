@@ -658,7 +658,11 @@ body.locked #views, body.locked #tabbar, body.locked #topbar { visibility: hidde
 .voice-btn { background: color-mix(in srgb, var(--accent) 14%, var(--card)); color: var(--accent-text); border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent); }
 .papers-btn { background: var(--accent); color: var(--on-accent); font-size: 1.05rem; padding: 14px; }
 .save-btn { margin-top: 8px; background: color-mix(in srgb, #1a9b5b 16%, var(--card)); color: #137a47; border: 1px solid color-mix(in srgb, #1a9b5b 40%, transparent); }
-#sheet-close { position: sticky; top: 0; float: right; margin: -6px -4px 0 8px; z-index: 5; width: 40px; height: 40px; border-radius: 50%; border: 1px solid var(--line, #ddd); background: var(--card, #fff); color: var(--ink, #222); font-size: 18px; line-height: 1; box-shadow: 0 2px 8px rgba(0,0,0,.12); }
+#sheet-close { position: sticky; top: 0; float: right; margin: -6px -4px 0 8px; z-index: 5; width: 40px; height: 40px; border-radius: 50%; border: 1px solid var(--line2); background: var(--card); color: var(--text); font-size: 18px; line-height: 1; box-shadow: 0 2px 8px rgba(0,0,0,.12); }
 #sheet:has(#dclose) #sheet-close { display: none; }
 :root { --accent-text: var(--accent); }
 [data-mode="light"] { --accent-text: color-mix(in srgb, var(--accent) 72%, #000); }
+.upd-bar { position: fixed; left: 12px; right: 12px; bottom: calc(env(safe-area-inset-bottom, 0px) + 104px); z-index: 1000; display: flex; align-items: center; gap: 10px; padding: 10px 10px 10px 16px; border-radius: 16px; background: var(--text); color: var(--bg); box-shadow: 0 8px 24px rgba(0,0,0,.25); font-weight: 600; }
+.upd-bar span { flex: 1; display: flex; align-items: center; gap: 8px; }
+.upd-bar .btn { width: auto; padding: 10px 14px; }
+.upd-bar .upd-x { background: none; border: 0; color: inherit; font-size: 18px; width: 36px; height: 36px; }
