@@ -1027,8 +1027,9 @@ async function renderHome() {
   if (!days.length) {
     v.innerHTML = `<div class="tuto-line">${tutoButton('decouvrir')}</div><div class="welcome2"><h2>Bienvenue à bord ${ic('globe')}</h2><p class="muted">Deux façons de commencer :</p>
       <button class="btn block" id="hImport">${ic('file-text')} Importer notre programme (PDF)</button>
-      <button class="btn ghost block" id="hDates" style="margin-top:8px">${ic('calendar-days')} Saisir les dates moi-même</button></div>`;
-    $('#hImport', v).onclick = importProgramDialog; $('#hDates', v).onclick = tripDatesDialog; return;
+      <button class="btn ghost block" id="hDates" style="margin-top:8px">${ic('calendar-days')} Saisir les dates moi-même</button></div>
+      <button class="btn block papers-btn" id="hPapers" style="margin-top:12px">${ic('id-card')} Passeports & papiers</button>`;
+    $('#hImport', v).onclick = importProgramDialog; $('#hDates', v).onclick = tripDatesDialog; $('#hPapers', v).onclick = passportsSheet; return;
   }
   const docs = await db.all();
   const d = idx >= 0 ? t : t < S.tripStart ? days[0] : days.at(-1);
@@ -2201,7 +2202,7 @@ async function passportsSheet() {
   const docs = all.filter(isPaper);
   const others = all.filter(x => !isPaper(x) && x.type === 'ticket' && x.blob);
   const groups = [...people(), ''];
-  openSheet(`<h2>${ic('id-card')} Passeports & documents</h2>
+  openSheet(`<h2>${ic('id-card')} Passeports & papiers</h2>
     <p class="small muted" style="margin-top:0">Rangés par personne · jamais envoyés à l’IA · ${S.settings.pinHash ? 'protégés par le code' : 'ajoutez un code dans les Réglages pour les protéger'}</p>
     ${!people().length ? `<div class="notice" id="setPeople">Indiquez les prénoms des 3 voyageurs (Réglages → Voyageurs) pour séparer les papiers de chacun.</div>` : ''}
     ${groups.map(n => { const ds = docs.filter(x => (x.person || '') === n); if (!n && !ds.length && people().length) return ''; return `<h3 class="sec">${n ? ic('user') + ' ' + esc(n) : 'Toute la famille'}</h3>
@@ -2886,12 +2887,12 @@ function openSettings() {
     <div class="card" style="margin-top:12px">
       <b>Claude</b> <span class="small muted">· clé sur <a href="#" data-url="https://console.anthropic.com/settings/keys">console.anthropic.com</a></span>
       <label>Clé API Claude</label><input id="key" type="password" value="${esc(S.settings.apiKey)}" placeholder="sk-ant-…" autocomplete="off" autocapitalize="off" spellcheck="false">
-      <label>Modèle</label><select id="model">${Object.entries(MODELS).map(([k, l]) => `<option value="${k}" ${S.settings.model === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
+      <label for="model">Modèle</label><select id="model">${Object.entries(MODELS).map(([k, l]) => `<option value="${k}" ${S.settings.model === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
     </div>
     <div class="card">
       <b>Gemini</b> <span class="small muted">· clé gratuite sur <a href="#" data-url="https://aistudio.google.com/apikey">aistudio.google.com</a></span>
       <label>Clé API Gemini</label><input id="gkey" type="password" value="${esc(S.settings.geminiKey || '')}" placeholder="Collez votre clé Gemini" autocomplete="off" autocapitalize="off" spellcheck="false">
-      <label>Modèle</label><select id="gmodel"></select>
+      <label for="gmodel">Modèle</label><select id="gmodel"></select>
       <input id="gcustom" class="hidden" style="margin-top:6px" placeholder="nom exact du modèle, ex : gemini-2.5-flash">
       <p class="small muted" style="margin-bottom:0">La liste se met à jour avec les modèles de votre compte quand vous touchez « Tester la connexion ».</p>
     </div>
